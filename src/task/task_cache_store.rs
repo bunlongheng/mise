@@ -198,6 +198,7 @@ struct RemoteClientMetadata {
     restored_bytes: u64,
     roots: Vec<String>,
     task_identity: String,
+    kind: String,
     version: u8,
 }
 
@@ -213,6 +214,7 @@ impl RemoteClientMetadata {
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
                 .collect(),
             task_identity: manifest.task_identity.clone(),
+            kind: "task".to_string(),
             version: 1,
         }
     }
@@ -220,6 +222,9 @@ impl RemoteClientMetadata {
     fn into_manifest(self, key: &str) -> Result<CacheManifest> {
         if self.version != 1 {
             bail!("unsupported remote cache client metadata version");
+        }
+        if self.kind != "task" {
+            bail!("remote cache metadata kind is not a task");
         }
         let roots = self.roots.into_iter().map(PathBuf::from).collect();
         Ok(CacheManifest {
@@ -649,13 +654,13 @@ impl GithubActionsOidcCredential {
     fn from_env(audience: &str, client: reqwest::Client) -> Result<Self> {
         let request_url = std::env::var("ACTIONS_ID_TOKEN_REQUEST_URL").map_err(|_| {
             eyre!(
-                "task.cache_remote_oidc_audience requires GitHub Actions OIDC; \
-                 grant `id-token: write` or set MISE_TASK_CACHE_REMOTE_TOKEN"
+                "cache.remote_oidc_audience requires GitHub Actions OIDC; \
+                 grant `id-token: write` or set MISE_CACHE_REMOTE_TOKEN"
             )
         })?;
         let request_token = std::env::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN").map_err(|_| {
             eyre!(
-                "task.cache_remote_oidc_audience requires GitHub Actions OIDC; \
+                "cache.remote_oidc_audience requires GitHub Actions OIDC; \
                  ACTIONS_ID_TOKEN_REQUEST_TOKEN is missing"
             )
         })?;
@@ -775,7 +780,7 @@ fn validate_remote_url(base_url: &Url, authenticated: bool) -> Result<()> {
         return Ok(());
     }
     if base_url.scheme() != "http" {
-        bail!("task.cache_remote_url must use HTTPS");
+        bail!("cache.remote_url must use HTTPS");
     }
     let is_loopback = base_url.host().is_some_and(|host| match host {
         Host::Domain(host) => host.eq_ignore_ascii_case("localhost"),
@@ -783,11 +788,11 @@ fn validate_remote_url(base_url: &Url, authenticated: bool) -> Result<()> {
         Host::Ipv6(address) => address.is_loopback(),
     });
     if !is_loopback && authenticated {
-        bail!("task.cache_remote_url must use HTTPS except for loopback development servers");
+        bail!("cache.remote_url must use HTTPS except for loopback development servers");
     }
     if !is_loopback {
         warn!(
-            "using an unauthenticated remote task cache over plain HTTP; cache traffic can be read \
+            "using an unauthenticated remote build cache over plain HTTP; cache traffic can be read \
              or modified in transit"
         );
     }

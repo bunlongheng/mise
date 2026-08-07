@@ -1,28 +1,31 @@
-# Remote Task Cache Protocol
+# Remote Build Cache Protocol
 
 > [!WARNING]
-> Remote task caching is experimental and is not yet configurable. This document defines the first
-> public protocol, version 1. There is no earlier remote-cache protocol to preserve.
+> Remote build caching is experimental. This document defines the first public protocol, version 1.
+> There is no earlier remote-cache protocol to preserve.
 
-The protocol is a secure, content-addressed cache protocol for task inputs and outputs. It does not
-expose mise's local cache directory, manifest, or archive format. Local storage is an implementation
-detail and may use archives or packs without changing the remote protocol.
+The protocol is a secure, content-addressed cache protocol for build actions and their outputs.
+Tasks, compiler invocations, build-system operations, and future adapters share the same transport,
+storage, authentication, and integrity model. It does not expose mise's local cache directories,
+manifests, or archive formats. Local storage is an implementation detail and may use archives or
+packs without changing the remote protocol.
 
 Version 1 separates two kinds of immutable data:
 
 - **Content-addressable storage (CAS)** contains blobs and directory objects identified by their
   digest.
-- **Action results** map the digest of a canonical task action to its output directory, logs, and
+- **Action results** map the digest of a canonical build action to its output directory, logs, and
   provenance.
 
-This separation deduplicates content between tasks, permits partial and parallel transfers, and
+This separation deduplicates content between actions, permits partial and parallel transfers, and
 allows a server to verify all referenced content before publishing a cache hit.
 
 ## Terminology
 
 - **Namespace**: an opaque authorization and isolation scope, normally representing an organization,
   repository, branch, pull request, or user.
-- **Action**: the canonical description of a task execution and every input that affects its result.
+- **Action**: the typed canonical description of a build operation and every input that affects its
+  result.
 - **Action result**: the immutable record published after an action completes successfully.
 - **Blob**: uninterpreted bytes in CAS.
 - **Directory object**: canonical JSON in CAS describing files, subdirectories, and symbolic links.
@@ -109,11 +112,14 @@ cannot be represented by the declared schema must be rejected.
 
 ### Action descriptor
 
-An action descriptor contains everything declared to affect a task result:
+An action descriptor contains a stable action kind and everything declared to affect its result.
+Version 1 defines `task`; compatible capabilities may add compiler and build-system kinds without
+changing the CAS or action-result APIs:
 
 ```json
 {
   "version": 1,
+  "kind": "task",
   "task": "build",
   "phase": "run",
   "run": [{ "task": "cargo build --release" }],
@@ -132,9 +138,11 @@ An action descriptor contains everything declared to affect a task result:
 }
 ```
 
-Arrays whose order has no task meaning must be sorted by the field defined by their schema. Version
-strings are opaque and are never semantically ordered. Secrets must not appear in an action
-descriptor. Environment variables are included only when the task declares them as cache inputs.
+Arrays whose order has no action meaning must be sorted by the field defined by their schema.
+Version strings are opaque and are never semantically ordered. Secrets must not appear in an action
+descriptor. A task includes environment variables only when it declares them as cache inputs. Every
+action kind defines its own canonical fields and cacheability rules; a server may reject kinds it
+does not advertise.
 
 `source_hash` binds the declared source paths and contents without uploading task inputs that are not
 needed for cache-only operation. The canonical descriptor is stored in CAS. Its digest is the action
@@ -195,15 +203,17 @@ unsigned result and a signed result have the same schema:
 }
 ```
 
-Only successful, cacheable task executions may be published. `output_root` is absent when a task has
-no declared output files. `metadata` references canonical
-`application/vnd.mise.cache-client-metadata.v1+json` containing the output roots, captured output,
-task identity, restored-byte estimate, and execution duration needed by mise clients. The metadata
-schema is part of the remote protocol and is independent of mise's local cache manifest.
+Only successful, cacheable action executions may be published. `output_root` is absent when an
+action has no output files. `metadata` references canonical
+`application/vnd.mise.cache-client-metadata.v1+json` containing typed client metadata. Task metadata
+contains output roots, captured output, task identity, restored-byte estimate, and execution
+duration. The metadata schema is part of the remote protocol and is independent of mise's local
+cache manifests.
 
 ```json
 {
   "version": 1,
+  "kind": "task",
   "task_identity": "build:crates/widget",
   "roots": ["target/release/widget"],
   "output": [{ "stream": "stdout", "line": "built widget" }],
@@ -212,8 +222,9 @@ schema is part of the remote protocol and is independent of mise's local cache m
 }
 ```
 
-Root paths use forward slashes, are relative to the task working directory, and must satisfy the same
-path-safety rules as directory nodes. Output entries preserve their declared order.
+Each metadata kind has a versioned schema. Task root paths use forward slashes, are relative to the
+task working directory, and must satisfy the same path-safety rules as directory nodes. Task output
+entries preserve their declared order.
 
 The action descriptor and every object reachable from the result must exist and validate before the
 result becomes readable. Authenticated producer identity, repository, revision, CI run, and commit
